@@ -30,6 +30,8 @@ def main():
             str(root / "PowercomDashboard" / "UpsPoller.cpp"),
             str(root / "PowercomDashboard" / "UpsJson.cpp"),
             str(root / "PowercomDashboard" / "WebInterface.cpp"),
+            str(root / "PowercomDashboard" / "WifiManager.cpp"),
+            str(root / "PowercomDashboard" / "MdnsService.cpp"),
             "-o", str(executable),
         ]
         subprocess.run(command, check=True)
@@ -48,7 +50,34 @@ def main():
         assert stale["status"] == "timeout" and stale["polling"] is False
         assert stale["data"]["age_ms"] == 1000
         assert stale["data"]["raw"] == valid["data"]["raw"]
-        print("UPS polling and JSON tests passed")
+
+        wifi_executable = Path(directory) / ("test_wifi.exe" if os.name == "nt" else "test_wifi")
+        wifi_command = [args.compiler]
+        if args.zig:
+            wifi_command.append("c++")
+        wifi_command += [
+            "-std=c++11", "-Wall", "-Wextra", "-Werror",
+            '-DUPS_SETUP_AP_PASSWORD="host-test-not-a-secret"',
+            "-I", str(root / "tests" / "stubs"),
+            "-I", str(root / "PowercomDashboard"),
+            str(root / "tests" / "test_wifi.cpp"),
+            str(root / "PowercomDashboard" / "WifiManager.cpp"),
+            str(root / "PowercomDashboard" / "WifiStorage.cpp"),
+            str(root / "PowercomDashboard" / "EspWifiBackend.cpp"),
+            str(root / "PowercomDashboard" / "UpsProtocol.cpp"),
+            str(root / "PowercomDashboard" / "UpsPoller.cpp"),
+            str(root / "PowercomDashboard" / "UpsJson.cpp"),
+            str(root / "PowercomDashboard" / "WebInterface.cpp"),
+            str(root / "PowercomDashboard" / "MdnsService.cpp"),
+            "-o", str(wifi_executable),
+        ]
+        subprocess.run(wifi_command, check=True)
+        wifi_output = subprocess.run([str(wifi_executable)], check=True, capture_output=True, text=True)
+        assert json.loads(wifi_output.stdout) == {
+            "status": "setup_connected", "storage_error": False, "sketch_error": False,
+            "ip": "192.168.1.45", "mdns": "ready",
+        }
+        print("UPS polling, Wi-Fi setup, mDNS, storage and HTTP tests passed")
 
 
 if __name__ == "__main__":

@@ -5,11 +5,27 @@
 #include <iostream>
 #include <vector>
 
+#include <ESP8266WiFi.h>
+#include <ESP8266mDNS.h>
+
 #include "UpsJson.h"
 #include "UpsPoller.h"
 #include "WebInterface.h"
 
 uint32_t fakeMillis = 0;
+FakeWiFi WiFi;
+FakeEsp ESP;
+FakeMDNS MDNS;
+
+class NoWifi : public WifiBackend {
+ public:
+  WifiLoadResult load(WifiCredentials &) override { return WifiLoadResult::Missing; }
+  bool save(const WifiCredentials &) override { return false; }
+  bool connect(const WifiCredentials &) override { return false; }
+  bool connected() override { return false; }
+  bool startAccessPoint() override { return false; }
+  bool stopAccessPoint() override { return false; }
+};
 
 class FakeSerial : public Stream {
  public:
@@ -40,7 +56,10 @@ int main() {
   FakeSerial serial;
   UpsPoller ups(serial);
   ESP8266WebServer server;
-  configureWebServer(server, ups);
+  NoWifi backend;
+  WifiManager wifi(backend, "", "");
+  MdnsService mdns;
+  configureWebServer(server, ups, wifi, mdns);
   assert(server.request("/"));
   assert(server.statusCode == 200 && server.contentType == "text/html; charset=utf-8");
   assert(server.body.find("fetch('/api/ups'") != std::string::npos);

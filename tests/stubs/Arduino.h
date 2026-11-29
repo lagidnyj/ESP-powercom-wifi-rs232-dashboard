@@ -12,6 +12,7 @@ inline uint32_t millis() { return fakeMillis; }
 class String {
  public:
   String() = default;
+  String(const char *value) : value_(value) {}
   explicit String(unsigned int value) : value_(std::to_string(value)) {}
   explicit String(unsigned long value) : value_(std::to_string(value)) {}
   bool reserve(size_t size) { value_.reserve(size); return true; }
@@ -19,6 +20,7 @@ class String {
   String &operator+=(char value) { value_ += value; return *this; }
   String &operator+=(const String &value) { value_ += value.value_; return *this; }
   const char *c_str() const { return value_.c_str(); }
+  size_t length() const { return value_.length(); }
 
  private:
   std::string value_;
