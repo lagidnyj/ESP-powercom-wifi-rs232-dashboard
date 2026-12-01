@@ -6,21 +6,26 @@
   <title>Powercom KIN-1000AP Monitor (Web Serial)</title>
   <link rel="stylesheet" href="web.css">
 </head>
-<body>
+<body class="simple-mode">
 
 <header>
   <div>
     <h1>Powercom KIN-1000AP Monitor</h1>
-    <div class="sub">1200 baud 8N1 • DTR=1, RTS=0 • Запит 0x01</div>
+    <div class="sub technical-only">1200 baud 8N1 • DTR=1, RTS=0 • Запит 0x01</div>
   </div>
   <div class="controls">
     <span id="connStatus" class="status-badge">Відключено</span>
+    <label class="mode-toggle" for="simpleMode">
+      <span>Спрощений режим</span>
+      <input type="checkbox" id="simpleMode" checked>
+      <span class="mode-switch" aria-hidden="true"></span>
+    </label>
     <button id="btnConnect">Підключити COM</button>
     <button id="btnDisconnect" class="danger" disabled>Відключити</button>
   </div>
 </header>
 
-<div class="flags">
+<div class="flags technical-only">
   <div id="flagMode" class="flag">Режим: —</div>
   <div id="flagBatLow" class="flag">АКБ: —</div>
   <div id="flagAvr" class="flag">AVR (стабілізатор): —</div>
@@ -29,41 +34,47 @@
   <div id="flagTest" class="flag">Тест: —</div>
 </div>
 
+<div class="simple-status simple-mode-only" id="simpleStatus" data-state="neutral">Підключіть ДБЖ, щоб побачити стан</div>
+
 <div class="grid">
   <div class="card">
     <div class="card-title">Вхідна напруга</div>
     <div class="card-val" id="valInVolt">— В</div>
-    <div class="card-sub">Байт[2]: <span id="rawInVolt">—</span></div>
+    <div class="card-sub technical-only">Байт[2]: <span id="rawInVolt">—</span></div>
   </div>
   <div class="card">
     <div class="card-title">Вихідна напруга</div>
     <div class="card-val" id="valOutVolt">— В</div>
-    <div class="card-sub">Байт[3]: <span id="rawOutVolt">—</span> <span id="outMode"></span></div>
+    <div class="card-sub technical-only">Байт[3]: <span id="rawOutVolt">—</span> <span id="outMode"></span></div>
   </div>
   <div class="card">
     <div class="card-title">Рівень АКБ</div>
     <div class="card-val" id="valBat">— %</div>
-    <div class="card-sub">≈ <span id="batVolt">—</span> В • Байт[1]: <span id="rawBat">—</span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Напруга АКБ</div>
+    <div class="card-val"><span id="batVolt">—</span> В</div>
+    <div class="card-sub technical-only">Байт[1]: <span id="rawBat">—</span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Навантаження</div>
+    <div class="card-val" id="valLoad">— %</div>
+    <div class="card-sub technical-only">Байт[0]: <span id="rawLoad">—</span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Вхідна частота</div>
+    <div class="card-val" id="valInFreq">— Гц</div>
+    <div class="card-sub technical-only">Байт[4]: <span id="rawInFreq">—</span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Вихідна частота</div>
+    <div class="card-val" id="valOutFreq">— Гц</div>
+    <div class="card-sub technical-only">Байт[6]: <span id="rawOutFreq">—</span></div>
   </div>
   <div class="card">
     <div class="card-title">До розряду</div>
     <div class="card-val" id="valEta">—</div>
     <div class="card-sub" id="etaNote">оцінка при роботі від АКБ</div>
-  </div>
-  <div class="card">
-    <div class="card-title">Навантаження</div>
-    <div class="card-val" id="valLoad">— %</div>
-    <div class="card-sub">Байт[0]: <span id="rawLoad">—</span></div>
-  </div>
-  <div class="card">
-    <div class="card-title">Вхідна частота</div>
-    <div class="card-val" id="valInFreq">— Гц</div>
-    <div class="card-sub">Байт[4]: <span id="rawInFreq">—</span></div>
-  </div>
-  <div class="card">
-    <div class="card-title">Вихідна частота</div>
-    <div class="card-val" id="valOutFreq">— Гц</div>
-    <div class="card-sub">Байт[6]: <span id="rawOutFreq">—</span></div>
   </div>
 </div>
 
@@ -75,7 +86,7 @@
   <canvas id="chart"></canvas>
 </div>
 
-<details class="panel calibration">
+<details class="panel calibration technical-only">
   <summary>Калібрувальні коефіцієнти (зберігаються в localStorage)</summary>
   <div class="cal-grid">
     <div class="cal-item"><label>Вхідна V: Байт[2] × K</label><input type="number" step="0.01" id="kInVolt"></div>
@@ -94,13 +105,13 @@
   </div>
 </details>
 
-<div class="panel">
+<div class="panel technical-only">
   <div class="panel-head">
     <span>Останній валідний 16-байтний пакет (HEX / DEC):</span>
-    <span id="pktStats">Пакетів: 0 | Помилок: 0</span>
   </div>
   <div class="hex-bytes" id="hexGrid"></div>
 </div>
+<footer class="connection-stats" id="pktStats">Валідних пакетів: 0 · Помилкових: 0</footer>
 
 <script>
   // Значення за замовчуванням. Більшість оцінні: див. коментарі.
@@ -129,6 +140,24 @@
   const n = id => { const v = parseFloat($(id).value); return isNaN(v) ? DEF[id] : v; };
   const hexInfo = v => `${v} (0x${v.toString(16).toUpperCase()})`;
 
+  const simpleModeToggle = $('simpleMode');
+  const savedSimpleMode = localStorage.getItem('kin2_simpleMode');
+  simpleModeToggle.checked = savedSimpleMode === null || savedSimpleMode === 'true';
+  document.body.classList.toggle('simple-mode', simpleModeToggle.checked);
+  simpleModeToggle.addEventListener('change', () => {
+    document.body.classList.toggle('simple-mode', simpleModeToggle.checked);
+    localStorage.setItem('kin2_simpleMode', String(simpleModeToggle.checked));
+    if (connectionError) showConnectionError();
+  });
+
+  let connectionError = '';
+
+  function showConnectionError() {
+    $('connStatus').textContent = simpleModeToggle.checked
+      ? 'Проблема з підключенням'
+      : connectionError;
+  }
+
   Object.keys(DEF).forEach(id => {
     const saved = localStorage.getItem('kin2_' + id);
     $(id).value = saved !== null ? saved : DEF[id];
@@ -155,9 +184,11 @@
   const connStatus = $('connStatus');
 
   if (!('serial' in navigator)) {
-    connStatus.textContent = 'Web Serial не підтримується цим браузером';
+    connectionError = 'Web Serial не підтримується цим браузером';
+    showConnectionError();
     connStatus.style.color = 'var(--err)';
     btnConnect.disabled = true;
+    setSimpleStatus('Браузер не підтримує підключення до ДБЖ', 'error');
   }
 
   btnConnect.addEventListener('click', connect);
@@ -175,14 +206,18 @@
       keepReading = true;
       btnConnect.disabled = true;
       btnDisconnect.disabled = false;
-      connStatus.textContent = 'Підключено (1200 8N1)';
+      connectionError = '';
+      connStatus.textContent = 'Підключено';
       connStatus.style.color = 'var(--ok)';
+      setSimpleStatus('Очікування даних від ДБЖ', 'neutral');
 
       readLoop();
       setTimeout(restartPolling, 300); // час на живлення оптопар
     } catch (err) {
-      connStatus.textContent = 'Помилка: ' + err.message;
+      connectionError = 'Помилка підключення: ' + err.message;
+      showConnectionError();
       connStatus.style.color = 'var(--err)';
+      setSimpleStatus('Не вдалося підключитися', 'error');
     }
   }
 
@@ -235,8 +270,10 @@
         }
       } catch (err) {
         if (keepReading) {
-          connStatus.textContent = 'Збій читання: ' + err.message;
+          connectionError = 'Збій читання: ' + err.message;
+          showConnectionError();
           connStatus.style.color = 'var(--err)';
+          setSimpleStatus('Проблема з отриманням даних', 'error');
         }
       } finally {
         reader.releaseLock();
@@ -303,6 +340,12 @@
     const bit10 = (s9 & 0x10) !== 0;
     const test = (s10 & 0x04) !== 0;
 
+    if (overload) setSimpleStatus('Увага: перевантаження', 'error');
+    else if (batBad) setSimpleStatus('Увага: перевірте акумулятор', 'error');
+    else if (batLow) setSimpleStatus('Увага: низький заряд акумулятора', 'warning');
+    else if (onBat) setSimpleStatus('Працює від акумулятора', 'warning');
+    else setSimpleStatus('Працює нормально від мережі', 'ok');
+
     setFlag('flagMode', onBat ? 'Живлення: ВІД АКБ' : 'Живлення: МЕРЕЖА', onBat ? 'active-warn' : 'active-ok');
     setFlag('flagBatLow', batLow ? 'АКБ: РОЗРЯДЖЕНА!' : batBad ? 'АКБ: НЕСПРАВНА' : 'АКБ: Норма',
             batLow || batBad ? 'active-err' : 'active-ok');
@@ -323,8 +366,14 @@
     el.className = 'flag' + (cls ? ' ' + cls : '');
   }
 
+  function setSimpleStatus(text, state) {
+    const el = $('simpleStatus');
+    el.textContent = text;
+    el.dataset.state = state;
+  }
+
   function updateStats() {
-    $('pktStats').textContent = `Пакетів: ${okCount} | Помилок: ${errCount}`;
+    $('pktStats').textContent = `Валідних пакетів: ${okCount} · Помилкових: ${errCount}`;
   }
 
   // Оцінка часу до розряду: лінійна регресія RAW АКБ за останні N хвилин роботи від АКБ.
@@ -442,8 +491,10 @@
     }
     btnConnect.disabled = false;
     btnDisconnect.disabled = true;
+    connectionError = '';
     connStatus.textContent = 'Відключено';
     connStatus.style.color = 'var(--text)';
+    setSimpleStatus('Підключіть ДБЖ, щоб побачити стан', 'neutral');
   }
 
   drawChart();
