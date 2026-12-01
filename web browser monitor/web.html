@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Powercom KIN-1000AP Monitor (Web Serial)</title>
+  <link rel="stylesheet" href="web.css">
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Powercom KIN-1000AP Monitor</h1>
+    <div class="sub">1200 baud 8N1 • DTR=1, RTS=0 • Запит 0x01</div>
+  </div>
+  <div class="controls">
+    <span id="connStatus" class="status-badge">Відключено</span>
+    <button id="btnConnect">Підключити COM</button>
+    <button id="btnDisconnect" class="danger" disabled>Відключити</button>
+  </div>
+</header>
+
+<div class="flags">
+  <div id="flagMode" class="flag">Режим: —</div>
+  <div id="flagBatLow" class="flag">АКБ: —</div>
+  <div id="flagAvr" class="flag">AVR (стабілізатор): —</div>
+  <div id="flagOverload" class="flag">Навантаження: —</div>
+  <div id="flagCharge" class="flag">Біт 0x10: —</div>
+  <div id="flagTest" class="flag">Тест: —</div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="card-title">Вхідна напруга</div>
+    <div class="card-val" id="valInVolt">— В</div>
+    <div class="card-sub">Байт[2]: <span id="rawInVolt">—</span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Вихідна напруга</div>
+    <div class="card-val" id="valOutVolt">— В</div>
+    <div class="card-sub">Байт[3]: <span id="rawOutVolt">—</span> <span id="outMode"></span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Рівень АКБ</div>
+    <div class="card-val" id="valBat">— %</div>
+    <div class="card-sub">≈ <span id="batVolt">—</span> В • Байт[1]: <span id="rawBat">—</span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">До розряду</div>
+    <div class="card-val" id="valEta">—</div>
+    <div class="card-sub" id="etaNote">оцінка при роботі від АКБ</div>
+  </div>
+  <div class="card">
+    <div class="card-title">Навантаження</div>
+    <div class="card-val" id="valLoad">— %</div>
+    <div class="card-sub">Байт[0]: <span id="rawLoad">—</span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Вхідна частота</div>
+    <div class="card-val" id="valInFreq">— Гц</div>
+    <div class="card-sub">Байт[4]: <span id="rawInFreq">—</span></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Вихідна частота</div>
+    <div class="card-val" id="valOutFreq">— Гц</div>
+    <div class="card-sub">Байт[6]: <span id="rawOutFreq">—</span></div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">
+    <span>Рівень АКБ, % (жовтим: робота від АКБ)</span>
+    <button id="btnClear" class="secondary">Очистити</button>
+  </div>
+  <canvas id="chart"></canvas>
+</div>
+
+<details class="panel calibration">
+  <summary>Калібрувальні коефіцієнти (зберігаються в localStorage)</summary>
+  <div class="cal-grid">
+    <div class="cal-item"><label>Вхідна V: Байт[2] × K</label><input type="number" step="0.01" id="kInVolt"></div>
+    <div class="cal-item"><label>Вхідна V: зсув B (В)</label><input type="number" step="1" id="bInVolt"></div>
+    <div class="cal-item"><label>Вихідна V від мережі: Байт[3] × K</label><input type="number" step="0.01" id="kOutVolt"></div>
+    <div class="cal-item"><label>Вихідна V від мережі: зсув B (В)</label><input type="number" step="1" id="bOutVolt"></div>
+    <div class="cal-item"><label>Вихідна V від АКБ: Байт[3] × K</label><input type="number" step="0.01" id="kOutBat"></div>
+    <div class="cal-item"><label>Навантаження: Байт[0] × K</label><input type="number" step="0.01" id="kLoad"></div>
+    <div class="cal-item"><label>Частота: Гц = C / байт</label><input type="number" step="1" id="freqConst"></div>
+    <div class="cal-item"><label>АКБ: одиниць RAW на 1 В</label><input type="number" step="0.01" id="batPerVolt"></div>
+    <div class="cal-item"><label>АКБ 0% (RAW мін)</label><input type="number" step="1" id="batMin"></div>
+    <div class="cal-item"><label>АКБ 100% (RAW макс)</label><input type="number" step="1" id="batMax"></div>
+    <div class="cal-item"><label>Вікно оцінки розряду (хв)</label><input type="number" step="1" min="1" id="estMin"></div>
+    <div class="cal-item"><label>Вікно графіка (хв)</label><input type="number" step="5" min="1" id="chartMin"></div>
+    <div class="cal-item"><label>Інтервал опитування (мс)</label><input type="number" step="100" min="300" id="pollMs"></div>
+  </div>
+</details>
+
+<div class="panel">
+  <div class="panel-head">
+    <span>Останній валідний 16-байтний пакет (HEX / DEC):</span>
+    <span id="pktStats">Пакетів: 0 | Помилок: 0</span>
+  </div>
+  <div class="hex-bytes" id="hexGrid"></div>
+</div>
+
+<script>
+  // Значення за замовчуванням. Більшість оцінні: див. коментарі.
+  const DEF = {
+    kInVolt: 1.61,    // 135 -> 217 В (мультиметр)
+    bInVolt: 0,
+    kOutVolt: 1.61,
+    bOutVolt: 0,
+    kOutBat: 8.73,    // 26 -> 226.9 В (одна точка, лише оцінка)
+    kLoad: 1,
+    freqConst: 4800,  // 96 -> 50.0 Гц (гіпотеза)
+    batPerVolt: 7.8,  // 198 -> 25.37 В (дві точки, оцінка)
+    batMin: 164,      // ≈ 21 В
+    batMax: 198,      // ≈ 25.4 В
+    estMin: 3,
+    chartMin: 30,
+    pollMs: 1000
+  };
+  const HISTORY_MS = 6 * 3600 * 1000;
+
+  let port = null, reader = null, writer = null, pollTimer = null;
+  let keepReading = false, okCount = 0, errCount = 0;
+  const history = []; // {t, raw, pct, onBat}
+
+  const $ = id => document.getElementById(id);
+  const n = id => { const v = parseFloat($(id).value); return isNaN(v) ? DEF[id] : v; };
+  const hexInfo = v => `${v} (0x${v.toString(16).toUpperCase()})`;
+
+  Object.keys(DEF).forEach(id => {
+    const saved = localStorage.getItem('kin2_' + id);
+    $(id).value = saved !== null ? saved : DEF[id];
+    $(id).addEventListener('change', e => {
+      localStorage.setItem('kin2_' + id, e.target.value);
+      if (id === 'pollMs' && port) restartPolling();
+      drawChart();
+      updateEta();
+    });
+  });
+
+  const hexGrid = $('hexGrid');
+  for (let i = 0; i < 16; i++) {
+    hexGrid.innerHTML += `
+      <div class="byte-cell">
+        <div class="byte-idx">[${i}]</div>
+        <div class="byte-hex" id="bHex${i}">--</div>
+        <div class="byte-dec" id="bDec${i}">-</div>
+      </div>`;
+  }
+
+  const btnConnect = $('btnConnect');
+  const btnDisconnect = $('btnDisconnect');
+  const connStatus = $('connStatus');
+
+  if (!('serial' in navigator)) {
+    connStatus.textContent = 'Web Serial не підтримується цим браузером';
+    connStatus.style.color = 'var(--err)';
+    btnConnect.disabled = true;
+  }
+
+  btnConnect.addEventListener('click', connect);
+  btnDisconnect.addEventListener('click', disconnect);
+  $('btnClear').addEventListener('click', () => { history.length = 0; drawChart(); updateEta(); });
+  window.addEventListener('resize', drawChart);
+
+  async function connect() {
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 1200, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none' });
+      // Живлення інтерфейсу ДБЖ від ліній порту
+      await port.setSignals({ dataTerminalReady: true, requestToSend: false });
+
+      keepReading = true;
+      btnConnect.disabled = true;
+      btnDisconnect.disabled = false;
+      connStatus.textContent = 'Підключено (1200 8N1)';
+      connStatus.style.color = 'var(--ok)';
+
+      readLoop();
+      setTimeout(restartPolling, 300); // час на живлення оптопар
+    } catch (err) {
+      connStatus.textContent = 'Помилка: ' + err.message;
+      connStatus.style.color = 'var(--err)';
+    }
+  }
+
+  function restartPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    const ms = Math.max(300, n('pollMs'));
+    sendPoll();
+    pollTimer = setInterval(sendPoll, ms);
+  }
+
+  async function sendPoll() {
+    if (!port || !port.writable) return;
+    try {
+      writer = port.writable.getWriter();
+      await writer.write(new Uint8Array([0x01]));
+    } catch (e) {
+      console.error('Write error:', e);
+    } finally {
+      if (writer) { writer.releaseLock(); writer = null; }
+    }
+  }
+
+  async function readLoop() {
+    let buffer = [];
+    let lastByteTime = 0;
+
+    while (port && port.readable && keepReading) {
+      reader = port.readable.getReader();
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+
+          const now = Date.now();
+          // Пауза між байтами > 400 мс: початок нового пакета
+          if (now - lastByteTime > 400 && buffer.length > 0) {
+            errCount++;
+            updateStats();
+            buffer = [];
+          }
+          lastByteTime = now;
+
+          for (let i = 0; i < value.length; i++) buffer.push(value[i]);
+
+          while (buffer.length >= 16) {
+            parsePacket(buffer.slice(0, 16));
+            buffer = buffer.slice(16);
+          }
+        }
+      } catch (err) {
+        if (keepReading) {
+          connStatus.textContent = 'Збій читання: ' + err.message;
+          connStatus.style.color = 'var(--err)';
+        }
+      } finally {
+        reader.releaseLock();
+        reader = null;
+      }
+    }
+  }
+
+  function parsePacket(b) {
+    // Сигнатура Powercom KIN: b[7]==0, b[8]==0, b[11]=='K'
+    if (b[7] !== 0x00 || b[8] !== 0x00 || b[11] !== 0x4B) {
+      errCount++;
+      updateStats();
+      return;
+    }
+    okCount++;
+    updateStats();
+
+    for (let i = 0; i < 16; i++) {
+      $('bHex' + i).textContent = b[i].toString(16).toUpperCase().padStart(2, '0');
+      $('bDec' + i).textContent = b[i];
+    }
+
+    const s9 = b[9], s10 = b[10];
+    const onBat = (s9 & 0x01) !== 0;
+
+    // Напруги: від АКБ байт[3] має іншу шкалу
+    const inVolt = Math.max(0, Math.round(b[2] * n('kInVolt') + n('bInVolt')));
+    const outVolt = Math.max(0, Math.round(onBat ? b[3] * n('kOutBat') : b[3] * n('kOutVolt') + n('bOutVolt')));
+    const loadPct = Math.min(100, Math.round(b[0] * n('kLoad')));
+
+    // АКБ
+    const bMin = n('batMin'), bMax = n('batMax');
+    let batPct = bMax > bMin ? Math.round((b[1] - bMin) / (bMax - bMin) * 100) : 0;
+    batPct = Math.max(0, Math.min(100, batPct));
+    const batVolt = (b[1] / n('batPerVolt')).toFixed(1);
+
+    // Частота
+    const fc = n('freqConst');
+    const inFreq = b[4] > 0 ? (fc / b[4]).toFixed(1) : 0;
+    const outFreq = b[6] > 0 ? (fc / b[6]).toFixed(1) : 0;
+
+    $('valInVolt').textContent = `${inVolt} В`;
+    $('rawInVolt').textContent = hexInfo(b[2]);
+    $('valOutVolt').textContent = `${outVolt} В`;
+    $('rawOutVolt').textContent = hexInfo(b[3]);
+    $('outMode').textContent = onBat ? '• від АКБ (оцінка)' : '';
+    $('valBat').textContent = `${batPct} %`;
+    $('batVolt').textContent = batVolt;
+    $('rawBat').textContent = hexInfo(b[1]);
+    $('valLoad').textContent = `${loadPct} %`;
+    $('rawLoad').textContent = hexInfo(b[0]);
+    $('valInFreq').textContent = `${inFreq} Гц`;
+    $('rawInFreq').textContent = b[4];
+    $('valOutFreq').textContent = `${outFreq} Гц`;
+    $('rawOutFreq').textContent = b[6];
+
+    // Прапорці. Байт 9: 0x01 від АКБ, 0x02 низький заряд, 0x08 AVR, 0x20 перевантаження,
+    // 0x10 невідомо (з'являвся при заряді ~213). Байт 10: 0x02 погана АКБ, 0x04 тест.
+    const batLow = (s9 & 0x02) !== 0;
+    const batBad = (s10 & 0x02) !== 0;
+    const avr = (s9 & 0x08) !== 0;
+    const overload = (s9 & 0x20) !== 0;
+    const bit10 = (s9 & 0x10) !== 0;
+    const test = (s10 & 0x04) !== 0;
+
+    setFlag('flagMode', onBat ? 'Живлення: ВІД АКБ' : 'Живлення: МЕРЕЖА', onBat ? 'active-warn' : 'active-ok');
+    setFlag('flagBatLow', batLow ? 'АКБ: РОЗРЯДЖЕНА!' : batBad ? 'АКБ: НЕСПРАВНА' : 'АКБ: Норма',
+            batLow || batBad ? 'active-err' : 'active-ok');
+    setFlag('flagAvr', avr ? 'AVR: Активний' : 'AVR: Байпас', avr ? 'active-warn' : '');
+    setFlag('flagOverload', overload ? 'ПЕРЕВАНТАЖЕННЯ!' : 'Навантаження: ОК', overload ? 'active-err' : 'active-ok');
+    setFlag('flagCharge', bit10 ? 'Біт 0x10: так (заряд?)' : 'Біт 0x10: ні', bit10 ? 'active-ok' : '');
+    setFlag('flagTest', test ? 'Йде самотест' : 'Тест: Ні', test ? 'active-warn' : '');
+
+    history.push({ t: Date.now(), raw: b[1], pct: batPct, onBat });
+    while (history.length && Date.now() - history[0].t > HISTORY_MS) history.shift();
+    drawChart();
+    updateEta();
+  }
+
+  function setFlag(id, text, cls) {
+    const el = $(id);
+    el.textContent = text;
+    el.className = 'flag' + (cls ? ' ' + cls : '');
+  }
+
+  function updateStats() {
+    $('pktStats').textContent = `Пакетів: ${okCount} | Помилок: ${errCount}`;
+  }
+
+  // Оцінка часу до розряду: лінійна регресія RAW АКБ за останні N хвилин роботи від АКБ.
+  // Крива розряду свинцевого АКБ нелінійна, тож це грубо; наприкінці розряд іде швидше.
+  function updateEta() {
+    const val = $('valEta'), note = $('etaNote');
+    const last = history[history.length - 1];
+    if (!last || !last.onBat) {
+      val.textContent = '—';
+      note.textContent = 'оцінка при роботі від АКБ';
+      return;
+    }
+    const winMs = n('estMin') * 60000;
+    const pts = [];
+    for (let i = history.length - 1; i >= 0; i--) {
+      const p = history[i];
+      if (!p.onBat || last.t - p.t > winMs) break;
+      pts.push(p);
+    }
+    if (pts.length < 5 || last.t - pts[pts.length - 1].t < 60000) {
+      val.textContent = '…';
+      note.textContent = 'збираю дані (потрібна хвилина від АКБ)';
+      return;
+    }
+    // регресія raw(t), t у секундах від початку вікна
+    const t0 = pts[pts.length - 1].t;
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    pts.forEach(p => {
+      const x = (p.t - t0) / 1000;
+      sx += x; sy += p.raw; sxx += x * x; sxy += x * p.raw;
+    });
+    const k = pts.length;
+    const slope = (k * sxy - sx * sy) / (k * sxx - sx * sx); // RAW за секунду
+    if (!(slope < -1e-4)) {
+      val.textContent = '—';
+      note.textContent = 'АКБ майже не падає';
+      return;
+    }
+    const sec = Math.max(0, (last.raw - n('batMin')) / -slope);
+    const min = Math.round(sec / 60);
+    val.textContent = min > 99 * 60 ? '>99 год'
+      : min >= 90 ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')} год`
+      : `${min} хв`;
+    note.textContent = `за темпом падіння останніх ${n('estMin')} хв, грубо`;
+  }
+
+  function drawChart() {
+    const cv = $('chart');
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    cv.width = w * dpr;
+    cv.height = h * dpr;
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const css = getComputedStyle(document.body);
+    const col = name => css.getPropertyValue(name).trim();
+    const pad = { l: 34, r: 8, t: 8, b: 20 };
+    const winMs = n('chartMin') * 60000;
+    const now = Date.now(), t0 = now - winMs;
+    const x = t => pad.l + (t - t0) / winMs * (w - pad.l - pad.r);
+    const y = p => pad.t + (1 - p / 100) * (h - pad.t - pad.b);
+
+    c.font = '11px sans-serif';
+    c.fillStyle = col('--muted');
+    c.strokeStyle = col('--border');
+    c.lineWidth = 1;
+    [0, 25, 50, 75, 100].forEach(p => {
+      c.beginPath();
+      c.moveTo(pad.l, y(p));
+      c.lineTo(w - pad.r, y(p));
+      c.stroke();
+      c.textAlign = 'right';
+      c.fillText(p, pad.l - 6, y(p) + 4);
+    });
+    c.textAlign = 'left';
+    c.fillText(`-${n('chartMin')} хв`, pad.l, h - 5);
+    c.textAlign = 'right';
+    c.fillText('зараз', w - pad.r, h - 5);
+
+    const pts = history.filter(p => p.t >= t0 - 5000);
+    if (!pts.length) return;
+
+    // Заливка періодів роботи від АКБ
+    c.fillStyle = 'rgba(245, 158, 11, 0.15)';
+    pts.forEach((p, i) => {
+      if (!p.onBat) return;
+      const x1 = Math.max(pad.l, x(p.t));
+      const x2 = x(i + 1 < pts.length ? pts[i + 1].t : now);
+      c.fillRect(x1, pad.t, Math.max(1, x2 - x1), h - pad.t - pad.b);
+    });
+
+    // Лінія заряду
+    c.strokeStyle = col('--accent');
+    c.lineWidth = 2;
+    c.beginPath();
+    pts.forEach((p, i) => {
+      const px = Math.max(pad.l, x(p.t));
+      if (i === 0) c.moveTo(px, y(p.pct)); else c.lineTo(px, y(p.pct));
+    });
+    c.stroke();
+  }
+
+  async function disconnect() {
+    keepReading = false;
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (reader) { try { await reader.cancel(); } catch (e) {} }
+    if (port) {
+      try {
+        await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+        await port.close();
+      } catch (e) {}
+      port = null;
+    }
+    btnConnect.disabled = false;
+    btnDisconnect.disabled = true;
+    connStatus.textContent = 'Відключено';
+    connStatus.style.color = 'var(--text)';
+  }
+
+  drawChart();
+</script>
+</body>
+</html>
